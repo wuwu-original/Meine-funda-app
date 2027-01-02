@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from analytics import calc_greenwald_valuation, get_col_series, prepare_quarterly_frames
-from db_loader import load_price_history
+from db_loader import load_macro_benchmarks, load_price_history
 from ui.components import render_hero_banner, render_kpi_grid, render_mos_gauge
 from ui.theme import PALETTE
 
@@ -24,8 +24,28 @@ def _safe_float(val: Any, fallback: float = 0.0) -> float:
 
 
 def render_valuation(ticker: str, data: dict[str, Any] | None) -> None:
-    st.markdown("<div class='section-kicker'>INTRINSIC VALUE ENGINE · POSTGRESQL DWH</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-kicker'>INTRINSIC VALUE ENGINE · POSTGRESQL DWH &amp; FRED ZINS-BENCHMARKS</div>", unsafe_allow_html=True)
     st.markdown("## 🧮 Bewertungsrechner Hub")
+
+    macro_bm = load_macro_benchmarks()
+    if macro_bm:
+        rf_10y = macro_bm.get("DGS10")
+        ig_yield = macro_bm.get("IG_CORP_YIELD")
+        cpi_yoy = macro_bm.get("CPIAUCSL_YOY")
+        real_10y = macro_bm.get("REAL_YIELD_10Y")
+        parts = []
+        if rf_10y is not None:
+            parts.append(f"US 10Y (Risikofrei): **{rf_10y:.2f}%**")
+        if ig_yield is not None:
+            parts.append(f"US IG Corp Yield (Graham Y): **{ig_yield:.2f}%**")
+        if real_10y is not None:
+            parts.append(f"Realzins 10Y: **{real_10y:.2f}%**")
+        if cpi_yoy is not None:
+            parts.append(f"US CPI YoY: **{cpi_yoy:.2f}%**")
+        if parts:
+            st.caption("🌍 Live-FRED-Benchmarks aus PostgreSQL: " + " · ".join(parts))
+
+    default_graham_y = float(macro_bm.get("IG_CORP_YIELD", 4.5))
 
     defaults = {
         "price": 100.0,
@@ -173,7 +193,7 @@ def render_valuation(ticker: str, data: dict[str, Any] | None) -> None:
             g_price = st.number_input(f"Aktueller Kurs ({c_unit})", value=defaults["price"], step=1.0, key=f"gr_price_{ticker}")
         with g2:
             g_growth = st.number_input("Erwartetes Wachstum g (%)", value=5.0, step=1.0, key=f"gr_g_{ticker}")
-            g_yield = st.number_input("AAA-Anleiherendite Y (%)", value=4.5, step=0.1, key=f"gr_y_{ticker}")
+            g_yield = st.number_input("US IG/AAA-Anleiherendite Y (%) [FRED-Default]", value=default_graham_y, step=0.1, key=f"gr_y_{ticker}")
 
         if g_yield > 0:
             gv = (g_eps * (8.5 + 2 * g_growth) * 4.4) / g_yield

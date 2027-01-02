@@ -330,6 +330,21 @@ def load_screener_data() -> pd.DataFrame:
             dist_ath_pct,
             year_beta,
             insider_buying,
+            forward_pe,
+            short_pct_float,
+            short_ratio,
+            recommendation_key,
+            recommendation_mean,
+            analyst_opinions,
+            target_mean_price,
+            target_upside_pct,
+            overall_risk,
+            earnings_quarters_cnt,
+            earnings_beat_rate_pct,
+            last_eps_surprise_pct,
+            eps_rev_net_30d,
+            fwd_eps_growth_pct,
+            has_analyst_data,
             score_value,
             score_quality,
             score_growth,
@@ -391,6 +406,14 @@ def load_screener_data() -> pd.DataFrame:
             "Health": pd.to_numeric(df["score_health"], errors="coerce"),
             "Momentum": pd.to_numeric(df["score_momentum"], errors="coerce"),
             "Insider Kauf": df["insider_buying"].fillna(False).astype(bool),
+            "Fwd KGV": pd.to_numeric(df["forward_pe"], errors="coerce"),
+            "Kursziel (%)": pd.to_numeric(df["target_upside_pct"], errors="coerce"),
+            "Konsens": df["recommendation_key"].fillna("–"),
+            "Analysten": pd.to_numeric(df["analyst_opinions"], errors="coerce"),
+            "Short (%)": pd.to_numeric(df["short_pct_float"], errors="coerce"),
+            "Beat-Rate (%)": pd.to_numeric(df["earnings_beat_rate_pct"], errors="coerce"),
+            "Rev. Net 30d": pd.to_numeric(df["eps_rev_net_30d"], errors="coerce"),
+            "Analystendaten": df["has_analyst_data"].fillna(False).astype(bool),
             "Statements": df["has_statements"].fillna(False).astype(bool),
             "Kurse": df["has_prices"].fillna(False).astype(bool),
             "_stock_id": df["stock_id"],
@@ -787,6 +810,24 @@ def load_stock_data(ticker_symbol: str) -> dict[str, Any] | None:
         "rp2Delta": _safe_float(base.get("rp2_delta")),
         "rp2NewSignal": bool(base.get("rp2_new_signal", False)),
         "insiderBuying": bool(base.get("insider_buying", False)),
+        "forwardPE": _safe_float(base.get("forward_pe")),
+        "shortPctFloat": _safe_float(base.get("short_pct_float")),
+        "shortRatio": _safe_float(base.get("short_ratio")),
+        "recommendationKey": base.get("recommendation_key"),
+        "recommendationMean": _safe_float(base.get("recommendation_mean")),
+        "analystOpinions": _safe_float(base.get("analyst_opinions")),
+        "targetMeanPrice": _safe_float(base.get("target_mean_price")),
+        "targetMedianPrice": _safe_float(base.get("target_median_price")),
+        "targetHighPrice": _safe_float(base.get("target_high_price")),
+        "targetLowPrice": _safe_float(base.get("target_low_price")),
+        "targetUpsidePct": _safe_float(base.get("target_upside_pct")),
+        "overallRisk": _safe_float(base.get("overall_risk")),
+        "earningsQuartersCnt": _safe_float(base.get("earnings_quarters_cnt")),
+        "earningsBeatRatePct": _safe_float(base.get("earnings_beat_rate_pct")),
+        "lastEpsSurprisePct": _safe_float(base.get("last_eps_surprise_pct")),
+        "epsRevNet30d": _safe_float(base.get("eps_rev_net_30d")),
+        "fwdEpsGrowthPct": _safe_float(base.get("fwd_eps_growth_pct")),
+        "hasAnalystData": bool(base.get("has_analyst_data", False)),
         "employees": _safe_float(base.get("employees")),
         # 5-Säulen-Scoring
         "scores": {
@@ -873,3 +914,154 @@ def load_price_history(ticker_symbol: str, stock_id: int | None = None, years: i
     for col in ("Open", "High", "Low", "Close", "Adj Close", "Volume"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     return df.dropna(subset=["Close"])
+
+
+# ============================================================================
+# FRED MAKRO- & ZINSDATEN LOADER
+# ============================================================================
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_macro_dashboard() -> pd.DataFrame:
+    """Lädt alle 17 FRED-Makroserien inkl. aktuellem Wert, 1M/1J-Diff & YoY-%."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        df = pd.read_sql_query(text("SELECT * FROM dwh.v_macro_dashboard"), conn)
+    return df
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_macro_series(series_ids: tuple[str, ...], years: int = 10) -> pd.DataFrame:
+    """Lädt historische Zeitreihen für eine oder mehrere FRED-Serien aus dwh.factmacro."""
+    if not series_ids:
+        return pd.DataFrame()
+    engine = get_engine()
+    with engine.connect() as conn:
+        df = pd.read_sql_query(
+            text(
+                """
+                SELECT f.series_id, m.name, m.category, m.units, f.obs_date, f.value
+                FROM dwh.factmacro f
+                JOIN dwh.dimmacro m ON m.series_id = f.series_id
+                WHERE f.series_id = ANY(:ids)
+                  AND f.value IS NOT NULL
+                  AND f.obs_date >= (CURRENT_DATE - (:years * INTERVAL '1 year'))
+                ORDER BY f.obs_date ASC
+                """
+            ),
+            conn,
+            params={"ids": list(series_ids), "years": int(years)},
+        )
+    if df.empty:
+        return df
+    df["obs_date"] = pd.to_datetime(df["obs_date"])
+    df["value"] = pd.to_numeric(df["value"], errors="coerce")
+    return df.dropna(subset=["value"])
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_macro_benchmarks() -> dict[str, float]:
+    """Liefert kompakte Live-Benchmarks (US 10Y, IG-Spread, CPI YoY, VIX) für Bewertungsmodelle."""
+    df = load_macro_dashboard()
+    if df.empty:
+        return {}
+    by_id = df.set_index("series_id").to_dict(orient="index")
+    out: dict[str, float] = {}
+    for sid in ("DGS10", "DGS2", "DGS30", "DFF", "ECBDFR", "IRLTLT01DEM156N", "T10Y2Y", "T10YIE", "VIXCLS", "BAMLC0A0CM", "BAMLH0A0HYM2", "UNRATE", "DEXUSEU"):
+        if sid in by_id and pd.notna(by_id[sid].get("latest_value")):
+            out[sid] = float(by_id[sid]["latest_value"])
+    for sid in ("CPIAUCSL", "PCEPILFE", "GDPC1"):
+        if sid in by_id and pd.notna(by_id[sid].get("yoy_pct")):
+            out[f"{sid}_YOY"] = float(by_id[sid]["yoy_pct"])
+    if "DGS10" in out and "BAMLC0A0CM" in out:
+        out["IG_CORP_YIELD"] = round(out["DGS10"] + out["BAMLC0A0CM"], 2)
+    if "DGS10" in out and "T10YIE" in out:
+        out["REAL_YIELD_10Y"] = round(out["DGS10"] - out["T10YIE"], 2)
+    return out
+
+
+# ============================================================================
+# ANALYSTEN, EARNINGS, RECOMMENDATIONS & STOCK METRICS LOADER
+# ============================================================================
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_analyst_bundle(ticker_symbol: str) -> dict[str, Any]:
+    """Lädt sämtliche Analysten-, Earnings-, Empfehlungs- & Short-Interest-Daten einer Aktie."""
+    if not ticker_symbol:
+        return {}
+    sym = ticker_symbol.strip().upper()
+    engine = get_engine()
+
+    with engine.connect() as conn:
+        metrics_row = conn.execute(
+            text(
+                """
+                SELECT *
+                FROM dwh.factstockmetrics
+                WHERE UPPER(symbol) = :sym
+                ORDER BY archive_date DESC
+                LIMIT 1
+                """
+            ),
+            {"sym": sym},
+        ).mappings().first()
+
+        df_estimates = pd.read_sql_query(
+            text(
+                """
+                SELECT period, eps_avg, eps_low, eps_high, eps_year_ago, eps_analysts, eps_growth,
+                       rev_avg, rev_low, rev_high, rev_year_ago, rev_analysts, rev_growth,
+                       eps_trend_current, eps_trend_7d, eps_trend_30d, eps_trend_60d, eps_trend_90d,
+                       rev_up_7d, rev_up_30d, rev_down_7d, rev_down_30d, archive_date
+                FROM dwh.factanalystestimates
+                WHERE UPPER(symbol) = :sym
+                  AND archive_date = (
+                      SELECT MAX(archive_date)
+                      FROM dwh.factanalystestimates
+                      WHERE UPPER(symbol) = :sym
+                  )
+                ORDER BY CASE period
+                    WHEN '0q' THEN 1 WHEN '+1q' THEN 2 WHEN '0y' THEN 3 WHEN '+1y' THEN 4 ELSE 5
+                END
+                """
+            ),
+            conn,
+            params={"sym": sym},
+        )
+
+        df_earnings = pd.read_sql_query(
+            text(
+                """
+                SELECT quarter_date, quarter, eps_actual, eps_estimate, eps_difference, surprise_percent, archive_date
+                FROM dwh.factearningshistory
+                WHERE UPPER(symbol) = :sym
+                ORDER BY quarter_date ASC
+                """
+            ),
+            conn,
+            params={"sym": sym},
+        )
+
+        df_recs = pd.read_sql_query(
+            text(
+                """
+                SELECT period, strong_buy, buy, hold, sell, strong_sell, archive_date
+                FROM dwh.factrecommendations
+                WHERE UPPER(symbol) = :sym
+                  AND archive_date = (
+                      SELECT MAX(archive_date)
+                      FROM dwh.factrecommendations
+                      WHERE UPPER(symbol) = :sym
+                  )
+                ORDER BY CASE period
+                    WHEN '-3m' THEN 1 WHEN '-2m' THEN 2 WHEN '-1m' THEN 3 WHEN '0m' THEN 4 ELSE 5
+                END
+                """
+            ),
+            conn,
+            params={"sym": sym},
+        )
+
+    return {
+        "metrics": dict(metrics_row) if metrics_row is not None else {},
+        "estimates": df_estimates,
+        "earnings": df_earnings,
+        "recommendations": df_recs,
+    }

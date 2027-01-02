@@ -85,7 +85,25 @@ def compute_achievements(info: dict[str, Any]) -> list[tuple[str, str, str]]:
     if _is_valid(div_y) and div_y >= 3.0:
         badges.append((f"💵 Dividende {div_y:.1f}%", "#2dd4bf", "rgba(45, 212, 191, 0.15)"))
 
-    return badges[:7]
+    tgt_up = info.get("targetUpsidePct")
+    opinions = info.get("analystOpinions")
+    if _is_valid(tgt_up) and tgt_up >= 20 and (_is_valid(opinions) and opinions >= 5):
+        badges.append((f"🎯 Kursziel {tgt_up:+.0f}%", "#00e676", "rgba(0, 230, 118, 0.15)"))
+
+    beat_r = info.get("earningsBeatRatePct")
+    eq_cnt = info.get("earningsQuartersCnt")
+    if _is_valid(beat_r) and beat_r >= 100 and (_is_valid(eq_cnt) and eq_cnt >= 3):
+        badges.append((f"🏅 {int(eq_cnt)}/{int(eq_cnt)} Earnings Beats", "#fbbf24", "rgba(251, 191, 36, 0.16)"))
+
+    rev_net = info.get("epsRevNet30d")
+    if _is_valid(rev_net) and rev_net >= 5:
+        badges.append((f"📈 Upgrades (+{int(rev_net)} 30T)", "#38bdf8", "rgba(56, 189, 248, 0.15)"))
+
+    short_p = info.get("shortPctFloat")
+    if _is_valid(short_p) and short_p >= 10.0:
+        badges.append((f"🩳 Short {short_p:.1f}%", "#ff5252", "rgba(255, 82, 82, 0.16)"))
+
+    return badges[:8]
 
 
 def render_hero_banner(info: dict[str, Any], n_quarters: int = 0, n_years: int = 0) -> None:

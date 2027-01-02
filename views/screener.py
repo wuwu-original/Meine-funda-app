@@ -19,12 +19,14 @@ RP2_EXCLUDED_SECTORS = {
 RP2_EXCLUDED_INDUSTRIES = {"Investment Trusts/Mutual Funds"}
 
 STRATEGY_PRESETS = [
-    ("all", "🌍 Alle (Leaderboard)", "Komplettes Universum sortiert nach Master-Score"),
-    ("rp2_new", "🆕 Neue RP2-Signale", "Frisch diese Woche ins RP2-Ranking gerutscht"),
+    ("all", "🌍 Alle", "Komplettes Universum sortiert nach Master-Score"),
+    ("rp2_new", "🆕 Neue RP2", "Frisch diese Woche ins RP2-Ranking gerutscht"),
     ("s_tier", "💎 S-Tier Elite", "Master-Score ≥ 80 · M.Cap ≥ 0,5 Mrd. · mit Statements"),
-    ("quality", "🏰 Quality Compounders", "ROIC ≥ 20% · Op. Marge ≥ 15% · D/E ≤ 1,0"),
-    ("cash_value", "💰 Cash Cows & Value", "FCF Yield ≥ 6% · KGV ≤ 18 · NetDebt/EBITDA ≤ 2"),
-    ("rule40", "🚀 Rule-of-40 Growth", "Rule of 40 ≥ 40 · Umsatz YoY ≥ 15%"),
+    ("quality", "🏰 Compounders", "ROIC ≥ 20% · Op. Marge ≥ 15% · D/E ≤ 1,0"),
+    ("cash_value", "💰 Cash & Value", "FCF Yield ≥ 6% · KGV ≤ 18 · NetDebt/EBITDA ≤ 2"),
+    ("rule40", "🚀 Rule of 40", "Rule of 40 ≥ 40 · Umsatz YoY ≥ 15%"),
+    ("analyst_fav", "🎯 Analysten-Top", "Kursziel-Upside ≥ 20% · ≥ 10 Analysten · Buy/Strong Buy"),
+    ("beat_streak", "🏅 Earnings Beats", "100% Beat-Rate (4Q) · positive EPS-Revisionen (30T)"),
 ]
 
 
@@ -73,18 +75,20 @@ def render_screener() -> None:
         st.session_state["screener_preset"] = "all"
 
     st.markdown("<div class='section-kicker'>1-KLICK STRATEGIEN (QUESTS)</div>", unsafe_allow_html=True)
-    p_cols = st.columns(len(STRATEGY_PRESETS))
-    for col, (pid, plabel, phelp) in zip(p_cols, STRATEGY_PRESETS):
-        is_active = st.session_state["screener_preset"] == pid
-        if col.button(
-            plabel,
-            key=f"preset_{pid}",
-            help=phelp,
-            type="primary" if is_active else "secondary",
-            width="stretch",
-        ):
-            st.session_state["screener_preset"] = pid
-            st.rerun()
+    for row_start in range(0, len(STRATEGY_PRESETS), 4):
+        row_presets = STRATEGY_PRESETS[row_start : row_start + 4]
+        p_cols = st.columns(len(row_presets))
+        for col, (pid, plabel, phelp) in zip(p_cols, row_presets):
+            is_active = st.session_state["screener_preset"] == pid
+            if col.button(
+                plabel,
+                key=f"preset_{pid}",
+                help=phelp,
+                type="primary" if is_active else "secondary",
+                width="stretch",
+            ):
+                st.session_state["screener_preset"] = pid
+                st.rerun()
 
     active_preset = st.session_state["screener_preset"]
 
@@ -139,7 +143,7 @@ def render_screener() -> None:
         s1, s2, s3 = st.columns([2, 1.2, 1.2])
         sort_col = s1.selectbox(
             "Sortieren nach:",
-            ["Score", "RP2 (%)", "M.Cap (Mrd)", "ROIC (%)", "FCF Yield (%)", "Rule of 40", "KGV", "Graham Upside (%)", "1J (%)"],
+            ["Score", "RP2 (%)", "Kursziel (%)", "M.Cap (Mrd)", "ROIC (%)", "FCF Yield (%)", "Rule of 40", "Fwd KGV", "KGV", "Beat-Rate (%)", "1J (%)"],
             index=0,
         )
         sort_asc = s2.radio("Richtung:", ["Absteigend", "Aufsteigend"], horizontal=True) == "Aufsteigend"
@@ -159,6 +163,14 @@ def render_screener() -> None:
         mask &= df["FCF Yield (%)"].ge(6).fillna(False) & df["KGV"].gt(0).fillna(False) & df["KGV"].le(18).fillna(False) & df["NetDebt/EBITDA"].le(2.0).fillna(False)
     elif active_preset == "rule40":
         mask &= df["Rule of 40"].ge(40).fillna(False) & df["Umsatz YoY (%)"].ge(15).fillna(False) & df["M.Cap (Mrd)"].ge(0.3).fillna(False)
+    elif active_preset == "analyst_fav":
+        mask &= (
+            df["Kursziel (%)"].ge(20).fillna(False)
+            & df["Analysten"].ge(10).fillna(False)
+            & df["Konsens"].isin(["strong_buy", "buy"])
+        )
+    elif active_preset == "beat_streak":
+        mask &= df["Beat-Rate (%)"].ge(100).fillna(False) & df["Rev. Net 30d"].gt(0).fillna(False)
 
     if sel_tiers:
         mask &= df["Tier"].isin(sel_tiers)
@@ -201,10 +213,9 @@ def render_screener() -> None:
             mask &= df[col_name].le(vmax).fillna(False)
 
     display_cols = [
-        "Ticker", "Name", "Tier", "Score", "RP2 (%)", "Neu RP2", "Land", "Sektor",
-        "M.Cap (Mrd)", "KGV", "EV/EBITDA", "FCF Yield (%)", "ROIC (%)",
-        "Umsatz YoY (%)", "Rule of 40", "NetDebt/EBITDA", "Graham Upside (%)", "1J (%)",
-        "Statements", "Kurse",
+        "Ticker", "Name", "Tier", "Score", "RP2 (%)", "Kursziel (%)", "Konsens", "Fwd KGV",
+        "Beat-Rate (%)", "Short (%)", "Land", "Sektor",
+        "M.Cap (Mrd)", "KGV", "FCF Yield (%)", "ROIC (%)", "Rule of 40", "NetDebt/EBITDA", "1J (%)",
     ]
     filtered = (
         df.loc[mask, display_cols]
@@ -231,6 +242,10 @@ def render_screener() -> None:
             "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.0f"),
             "M.Cap (Mrd)": st.column_config.NumberColumn(format="%.2f"),
             "RP2 (%)": st.column_config.NumberColumn(format="%+.1f%%"),
+            "Kursziel (%)": st.column_config.NumberColumn(format="%+.1f%%"),
+            "Fwd KGV": st.column_config.NumberColumn(format="%.1f"),
+            "Beat-Rate (%)": st.column_config.NumberColumn(format="%.0f%%"),
+            "Short (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "KGV": st.column_config.NumberColumn(format="%.1f"),
             "EV/EBITDA": st.column_config.NumberColumn(format="%.1fx"),
             "FCF Yield (%)": st.column_config.NumberColumn(format="%.1f%%"),
@@ -246,12 +261,16 @@ def render_screener() -> None:
     if ev.selection.rows:
         picked = str(shown.iloc[ev.selection.rows[0]]["Ticker"])
         picked_name = str(shown.iloc[ev.selection.rows[0]]["Name"])
-        b1, b2 = st.columns([2, 2])
-        if b1.button(f"🔍 {picked} ({picked_name}) in Einzel-Analyse öffnen", type="primary", width="stretch"):
+        b1, b2, b3 = st.columns(3)
+        if b1.button(f"🔍 {picked} · Einzel-Analyse", type="primary", width="stretch"):
             st.session_state["selected_ticker"] = picked
             st.session_state["active_page"] = "🔍 Einzel-Analyse"
             st.rerun()
-        if b2.button(f"📈 {picked} direkt im Chart-Studio öffnen", width="stretch"):
+        if b2.button(f"📊 {picked} · Analysten & Earnings", width="stretch"):
+            st.session_state["selected_ticker"] = picked
+            st.session_state["active_page"] = "📊 Analysten & Earnings"
+            st.rerun()
+        if b3.button(f"📈 {picked} · Chart-Studio", width="stretch"):
             st.session_state["selected_ticker"] = picked
             st.session_state["active_page"] = "📈 Chart-Studio"
             st.rerun()

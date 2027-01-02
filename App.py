@@ -1,8 +1,4 @@
-"""RP2 Analysis — Modernes Dark-Fintech-Dashboard (100 % PostgreSQL DWH).
-
-Modulare Navigations-Architektur, vorbereitet für kommende Erweiterungen
-(FRED-Makrodaten, Analystenschätzungen, Earnings-Historie).
-"""
+"""RP2 Analysis — Modernes Dark-Fintech-Dashboard (100 % PostgreSQL DWH + FRED)."""
 
 from __future__ import annotations
 
@@ -13,9 +9,11 @@ import warnings
 import pandas as pd
 import streamlit as st
 
-from db_loader import check_db_connection, load_stock_data, load_ticker_catalog
-from ui.theme import TIER_META, inject_theme_css
+from db_loader import check_db_connection, load_macro_benchmarks, load_stock_data, load_ticker_catalog
+from ui.theme import PALETTE, TIER_META, inject_theme_css
+from views.analysts import render_analysts
 from views.charts import render_charts
+from views.macro import render_macro
 from views.overview import render_overview
 from views.screener import render_screener
 from views.valuation import render_valuation
@@ -23,7 +21,7 @@ from views.valuation import render_valuation
 warnings.filterwarnings("ignore")
 
 st.set_page_config(
-    page_title="RP2 Analysis · DWH Suite",
+    page_title="RP2 Analysis · DWH Terminal",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -35,8 +33,10 @@ inject_theme_css()
 # NAVIGATION & SIDEBAR
 # ==========================================
 PAGES = [
+    "🌍 Makro & FRED",
     "🎯 Screener & Leaderboard",
     "🔍 Einzel-Analyse",
+    "📊 Analysten & Earnings",
     "📈 Chart-Studio",
     "🧮 Bewertungsrechner",
 ]
@@ -86,7 +86,7 @@ with st.sidebar:
         st.stop()
 
     st.markdown("<div class='section-kicker'>NAVIGATION</div>", unsafe_allow_html=True)
-    current_idx = PAGES.index(st.session_state["active_page"]) if st.session_state["active_page"] in PAGES else 1
+    current_idx = PAGES.index(st.session_state["active_page"]) if st.session_state["active_page"] in PAGES else 2
     chosen_page = st.radio(
         "Ansicht wählen",
         PAGES,
@@ -117,10 +117,40 @@ with st.sidebar:
         format_func=lambda t: labels.get(t, t),
         placeholder="Symbol oder Name...",
     )
-    manual_sym = st.text_input("Direkteingabe:", value="", placeholder="z.B. NVDA, AAPL, SAP").strip().upper()
+    manual_sym = st.text_input("Direkteingabe:", value="", placeholder="z.B. NVDA, AAPL, MSFT").strip().upper()
     active_ticker = manual_sym if manual_sym else (picked_box or "")
     if active_ticker:
         st.session_state["selected_ticker"] = active_ticker
+
+    # Live Makro-Pulse Mini-Widget (FRED) auf jeder Seite sichtbar
+    bm = load_macro_benchmarks()
+    if bm:
+        dgs10 = bm.get("DGS10")
+        vix = bm.get("VIXCLS")
+        sp = bm.get("T10Y2Y")
+        sp_col = PALETTE["emerald"] if (sp is not None and sp >= 0) else PALETTE["coral"]
+        vix_col = PALETTE["emerald"] if (vix is not None and vix < 20) else PALETTE["coral"]
+        st.markdown(
+            f"""
+            <div style="margin-top:12px; padding:10px 12px; border-radius:10px;
+                        background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.16);
+                        font-size:0.78rem; color:#cbd5e1;">
+                <div style="font-size:0.7rem; font-weight:800; letter-spacing:0.08em; color:#38bdf8; margin-bottom:6px;">
+                    🌍 FRED MAKRO-PULSE
+                </div>
+                <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+                    <span>US 10Y Yield</span><b style="color:#f8fafc;">{f'{dgs10:.2f}%' if dgs10 is not None else 'N/A'}</b>
+                </div>
+                <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+                    <span>10Y–2Y Spread</span><b style="color:{sp_col};">{f'{sp:+.2f}%' if sp is not None else 'N/A'}</b>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                    <span>CBOE VIX</span><b style="color:{vix_col};">{f'{vix:.1f}' if vix is not None else 'N/A'}</b>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown("---")
     st.caption(f"🟢 {db_msg}")
@@ -128,26 +158,14 @@ with st.sidebar:
         st.cache_data.clear()
         st.rerun()
 
-    # Sauberer Platzhalter-Hinweis für den nächsten Ausbauschritt (FRED & Makro)
-    st.markdown(
-        """
-        <div style="margin-top:14px; padding:10px 12px; border-radius:10px;
-                    background:rgba(56,189,248,0.07); border:1px dashed rgba(56,189,248,0.28);
-                    font-size:0.75rem; color:#94a3b8;">
-            <b style="color:#38bdf8;">Demnächst verfügbar</b><br/>
-            🌍 Makro &amp; FRED-Indikatoren<br/>
-            📊 Analysten &amp; Earnings-Surprises
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
 # ==========================================
 # HAUPTBEREICH ROUTING
 # ==========================================
 active_page = st.session_state["active_page"]
 
-if active_page == "🎯 Screener & Leaderboard":
+if active_page == "🌍 Makro & FRED":
+    render_macro()
+elif active_page == "🎯 Screener & Leaderboard":
     render_screener()
 else:
     stock_data = None
@@ -159,6 +177,8 @@ else:
 
     if active_page == "🔍 Einzel-Analyse":
         render_overview(active_ticker, stock_data)
+    elif active_page == "📊 Analysten & Earnings":
+        render_analysts(active_ticker, stock_data)
     elif active_page == "📈 Chart-Studio":
         render_charts(active_ticker, stock_data)
     elif active_page == "🧮 Bewertungsrechner":
